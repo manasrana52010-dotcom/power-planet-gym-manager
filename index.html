@@ -825,7 +825,20 @@ body.dashboard-mode #v_home .menu{margin-top:16px}
       <h2>Admin login</h2><p class="note">Enter your POWER PLANET password to continue.</p>
       <label for="loginPass">Password</label><input id="loginPass" type="password" autocomplete="current-password"><label class="chk"><input type="checkbox" id="showPw2"> Show password</label>
       <button class="primary" id="loginAdmin" style="width:100%;margin-top:14px">Unlock website</button>
-      <p class="note" id="loginError" role="alert"></p><button class="small" id="forgotBtn" style="margin-top:6px">Forgot password?</button>
+      <p class="note" id="loginError" role="alert"></p>
+      <button class="small" id="forgotBtn" style="margin-top:6px">Request password reset from admin</button>
+      <div id="resetRequestPanel" class="hide" style="margin-top:12px">
+        <p class="note" id="resetRequestStatus">WhatsApp opens with a request ready; tap Send, then wait for the admin’s approval. This app cannot read WhatsApp replies.</p>
+        <a class="btn small hide" id="resetWhatsAppLink" target="_blank" rel="noopener">Open WhatsApp request</a>
+        <button class="small" id="resetApproved">Admin approved — continue</button>
+      </div>
+      <div id="resetPasswordPanel" class="hide" style="margin-top:12px">
+        <p class="note">Continue only after the gym admin has approved the reset. This changes the password on this browser and keeps your saved gym records.</p>
+        <label for="resetPass">New password</label><input id="resetPass" type="password" autocomplete="new-password">
+        <label for="resetPass2" style="margin-top:8px">Confirm new password</label><input id="resetPass2" type="password" autocomplete="new-password">
+        <p class="note" id="resetError" role="alert" aria-live="polite"></p>
+        <button class="primary" id="resetPassSubmit" style="width:100%">Save new password</button>
+      </div>
     </div>
   </div>
 </div>
@@ -1713,7 +1726,28 @@ pwToggle("showPw",["setupPass","setupPass2"]);pwToggle("showPw2",["loginPass"]);
 $("setupAdmin").addEventListener("click",async function(){updatePasswordMeter();var ph=normalizeAdminPhone($("setupPhone").value),pw=$("setupPass").value,error=$("setupError"),button=this;error.textContent="";if(!ph){error.textContent="Enter a valid phone number. A 10-digit Indian number is accepted; use country code for other countries.";return}if(pw.length<6){error.textContent="Use at least 6 characters for the password.";return}if(pw!==$("setupPass2").value){error.textContent="The two passwords do not match.";return}button.disabled=true;button.textContent="Creating admin access…";try{var hash=await passwordHash(pw);state.admin={phone:ph,passwordHash:hash};if(!save()){state.admin={phone:"",passwordHash:""};error.textContent="Could not save admin access in this browser. Check browser storage, then try again.";return}$("adminPhone").value=ph;$("setupPass").value="";$("setupPass2").value="";unlockGate();toast("Admin access created. Remember this password: it cannot be recovered.")}catch(e){error.textContent="Could not create admin access. Check this browser and try again."}finally{button.disabled=false;button.textContent="Create admin access"}});
 $("loginAdmin").addEventListener("click",async function(){var now=Date.now();if(now<lockUntil){$("loginError").textContent="Too many wrong tries. Wait "+Math.ceil((lockUntil-now)/1000)+" seconds.";return}$("loginError").textContent="Checking…";var pw=$("loginPass").value,ok=await verifyPassword(pw,state.admin.passwordHash);if(ok){failCount=0;$("loginError").textContent="";$("loginPass").value="";if(state.admin.passwordHash.indexOf("pbkdf2$")!==0){state.admin.passwordHash=await passwordHash(pw);save()}unlockGate();armIdle()}else{failCount++;if(failCount>=5){lockUntil=Date.now()+30000*Math.min(8,failCount-4);$("loginError").textContent="Too many wrong tries. Wait "+Math.ceil((lockUntil-Date.now())/1000)+" seconds."}else $("loginError").textContent="Incorrect password. "+(5-failCount)+" tries left before a short wait."}});
 $("loginPass").addEventListener("keydown",function(e){if(e.key==="Enter")$("loginAdmin").click()});
-$("forgotBtn").addEventListener("click",async function(){var ok=await ask({title:"Forgot your password?",html:"<p>This lock cannot be recovered, because it protects your data on this device.</p><p><b>Best option:</b> keep this window closed, and restore from a backup file on a device where you know the password.</p><p><b>If you have no other option:</b> you can erase this device’s data and start again. Then use Restore backup to bring your records back from a backup file.</p>",ok:"Erase data on this device",danger:true,type:"ERASE"});if(!ok)return;try{localStorage.removeItem(KEY);localStorage.removeItem(KEY+".snaps")}catch(e){}state.members=[];state.fees={};state.att={};state.expenses=[];state.admin={phone:"",passwordHash:""};state.lastBackup="";showAdminGate();toast("This device was erased. Create a new password, then restore your backup file.")});
+$("forgotBtn").addEventListener("click",function(){
+  var phone=normalizeAdminPhone(state.admin&&state.admin.phone),panel=$("resetRequestPanel"),link=$("resetWhatsAppLink"),status=$("resetRequestStatus");
+  $("loginError").textContent="";
+  if(!phone){$("loginError").textContent="No valid admin WhatsApp number is saved. Ask the admin to reopen the app and update it.";return}
+  var message="Hello, I forgot the POWER PLANET Gym Manager password and request your permission to reset it on this device. Please confirm approval with me before I continue.";
+  link.href="https://wa.me/"+phone+"?text="+encodeURIComponent(message);link.classList.remove("hide");panel.classList.remove("hide");
+  $("resetPasswordPanel").classList.add("hide");status.textContent="WhatsApp is opening with a reset request to the saved admin number. Tap Send there, then wait for the admin’s approval. This app cannot verify replies.";
+  window.open(link.href,"_blank","noopener")
+});
+$("resetApproved").addEventListener("click",function(){$("resetPasswordPanel").classList.remove("hide");$("resetError").textContent="";$("resetPass").focus()});
+$("resetPassSubmit").addEventListener("click",async function(){
+  var pass=$("resetPass").value,confirm=$("resetPass2").value,error=$("resetError"),button=this;
+  error.textContent="";
+  if(pass.length<6){error.textContent="Use at least 6 characters for the new password.";return}
+  if(pass!==confirm){error.textContent="The new passwords do not match.";return}
+  button.disabled=true;button.textContent="Saving password…";
+  var previous=state.admin.passwordHash;
+  try{state.admin.passwordHash=await passwordHash(pass);if(!save()){state.admin.passwordHash=previous;error.textContent="Could not save the new password in this browser. Your existing password is unchanged.";return}
+    $("resetPass").value="";$("resetPass2").value="";$("resetRequestPanel").classList.add("hide");$("resetPasswordPanel").classList.add("hide");$("loginError").textContent="";unlockGate();toast("Password changed. Your gym records were kept.")
+  }catch(e){state.admin.passwordHash=previous;error.textContent="Could not change the password. Your existing password is unchanged."}
+  finally{button.disabled=false;button.textContent="Save new password"}
+});
 $("saveAdmin").addEventListener("click",async function(){var ph=normalizeAdminPhone($("adminPhone").value),pw=$("adminPass").value;if(!ph){toast("Enter a valid admin WhatsApp number.");return}if(pw){if(pw.length<6){toast("Use at least 6 characters for the new password.");return}if(state.admin&&state.admin.passwordHash&&!(await verifyPassword($("adminCurPass").value,state.admin.passwordHash))){toast("Enter your current password correctly to change it.");return}}state.admin=state.admin||{};state.admin.phone=ph;$("adminPhone").value=ph;if(pw)state.admin.passwordHash=await passwordHash(pw);save();$("adminPass").value="";$("adminCurPass").value="";$("adminStatus").textContent=pw?"Admin number and password updated.":"Admin number saved."});
 $("lockNow").addEventListener("click",function(){if(!(state.admin&&state.admin.passwordHash)){toast("Set a password in Fees and backup first.");return}lockNow()});
 ["pointerdown","keydown","touchstart"].forEach(function(ev){document.addEventListener(ev,armIdle,{passive:true})});
